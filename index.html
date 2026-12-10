@@ -79,17 +79,62 @@
   }
   .card h2{
     margin:0 0 12px; font-size:11px; letter-spacing:.12em; text-transform:uppercase;
-    color:var(--muted); font-weight:700; display:flex; justify-content:space-between; align-items:center;
+    color:var(--muted); font-weight:700; display:flex; justify-content:space-between;
+    align-items:center; gap:10px;
   }
-  .card h2 span{font-weight:600; letter-spacing:0; text-transform:none; color:#4f6285; font-size:11.5px}
+  .card h2 span{
+    font-weight:600; letter-spacing:0; text-transform:none; color:#4f6285;
+    font-size:11.5px; font-family:var(--mono);
+    text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
 
   .stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(118px,1fr)); gap:10px}
   .stat{background:#0f1a2e; border:1px solid #172440; border-radius:12px; padding:10px 12px}
   .stat .k{font-size:9.5px; letter-spacing:.09em; text-transform:uppercase; color:#6d80a0; font-weight:700; margin-bottom:5px}
   .stat .v{font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.01em}
 
+  /* chart controls */
+  .chart-controls{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px}
+  .zoom-btn{
+    min-width:36px; height:34px; padding:0 12px; line-height:1;
+    border-radius:9px; border:1px solid #253553; background:#152136; color:#cfe0f5;
+    font-size:14px; font-weight:700;
+  }
+  .zoom-btn:hover:not(:disabled){background:#1b2b47; border-color:#31507f}
+  .spacer{flex:1}
+  .date-wrap{display:flex; align-items:center; gap:8px;
+             font-size:11px; color:#8b9bb4; font-family:var(--mono);
+             text-transform:uppercase; letter-spacing:.06em; font-weight:700}
+  .date-wrap input[type=date]{
+    background:#0a1120; border:1px solid var(--border); border-radius:8px;
+    color:#cfe0f5; padding:5px 8px; font-size:12px; font-family:var(--mono);
+    outline:none; color-scheme:dark;
+  }
+  .date-wrap input[type=date]:focus{border-color:#3b82f6; box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+
+  .day-chips{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px}
+  .day-chip{
+    background:#0f1a2e; border:1px solid #1e2b45; border-radius:999px;
+    padding:5px 12px; font-size:11.5px; color:#9fb6d6; cursor:pointer;
+    font-weight:600; transition:.15s;
+  }
+  .day-chip:hover{background:#152239; border-color:#31507f}
+  .day-chip.active{background:linear-gradient(180deg,#3b82f6,#2563eb); border-color:#2563eb; color:#fff}
+
+  .chart-frame{
+    touch-action: pan-y;            /* horizontal drag pans, vertical scrolls the page */
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    position: relative;
+  }
+  .chart-frame.dragging{cursor: grabbing}
+  .chart-frame svg{display:block; width:100%; height:auto; overflow:visible}
+  #chartHost{width:100%}
+
   .legend{display:flex; flex-wrap:wrap; gap:14px; margin-top:10px; font-size:11.5px; color:#8b9bb4}
   .legend i{display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:6px; vertical-align:middle}
+  .legend i.dot{border-radius:50%}
 
   .events{display:flex; flex-direction:column; gap:2px; max-height:440px; overflow:auto; padding-right:4px}
   .events::-webkit-scrollbar{width:8px}
@@ -144,8 +189,9 @@
 
     <p class="hint">
       The ciphertext is downloaded from a public GitHub repo and decrypted
-      locally with <code>AES-GCM</code>. Your password never leaves this page
-      and is never stored on any server.
+      locally with <code>AES-GCM</code>. Your password never leaves this page.<br><br>
+      Drag the chart to pan · scroll (or use −/+) to zoom · tap a day chip
+      to jump to that day.
     </p>
   </aside>
 
@@ -172,33 +218,39 @@
 /* ======================= CONFIG — EDIT THIS ======================= */
 const CONFIG = {
   // Raw URL of latest.enc in your PUBLIC data repository.
-  dataUrl: 'https://raw.githubusercontent.com/AfarineshCarwash/Telegram/main/latest.enc',
+  dataUrl: 'https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/telegram-status-logs/main/latest.enc',
   // Must match KDF_ITERATIONS in online_pc.py
   iterations: 200000,
-  // Append ?t=<ts> to defeat the 5-minute raw.githubusercontent CDN cache
+  // Append ?t=<ts> to defeat the raw.githubusercontent CDN cache
   bustCache: true
 };
 /* ================================================================== */
 
-/* ---------------- helpers ---------------- */
+/* ---------------- element handles ---------------- */
 const $ = s => document.querySelector(s);
-const outEl    = $('#out');
-const tipEl    = $('#tip');
-const pwEl     = $('#pw');
-const statusEl = $('#status');
+const outEl     = $('#out');
+const tipEl     = $('#tip');
+const pwEl      = $('#pw');
+const statusEl  = $('#status');
 const rememberEl = $('#remember');
-const goBtn    = $('#go');
+const goBtn     = $('#go');
 const refreshBtn = $('#refresh');
 
+/* ---------------- constants ---------------- */
 const TYPE = {
   online:       { c:'#22c55e' },
   offline:      { c:'#ef4444' },
-  offlineTimer: { c:'#a855f7' },
-  onlineTimer:  { c:'#3b82f6' },
   lastSeen:     { c:'#eab308' },
-  ok:           { c:'#64748b' }
+  ok:           { c:'#64748b' },
+  error:        { c:'#f97316' },
+  offlineTimer: { c:'#a855f7' },   // parsed but hidden in UI
+  onlineTimer:  { c:'#3b82f6' }    // parsed but hidden in UI
 };
 
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const MIN_SPAN = 10;               // seconds – min zoom window
+
+/* ---------------- small helpers ---------------- */
 const esc   = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const pad2  = n => String(n).padStart(2,'0');
 const toSec = (h,m,s) => h*3600 + m*60 + (s||0);
@@ -216,16 +268,47 @@ function durText(sec){
   return s + 's';
 }
 function classify(txt){
-  if (/Got Online/i.test(txt))    return 'online';
-  if (/Got Offline/i.test(txt))   return 'offline';
-  if (/Offline Timer/i.test(txt)) return 'offlineTimer';
-  if (/Online Timer/i.test(txt))  return 'onlineTimer';
-  if (/Last Seen/i.test(txt))     return 'lastSeen';
+  if (/⚫️|^\s*Error\b/i.test(txt)) return 'error';
+  if (/Got Online/i.test(txt))      return 'online';
+  if (/Got Offline/i.test(txt))     return 'offline';
+  if (/Offline Timer/i.test(txt))   return 'offlineTimer';
+  if (/Online Timer/i.test(txt))    return 'onlineTimer';
+  if (/Last Seen/i.test(txt))       return 'lastSeen';
   return 'ok';
 }
 
-/* ---------------- parser (unchanged) ---------------- */
-const KEY = /(Got Online|Got Offline|Timer|Last Seen|Everything Works)/i;
+/* ---------------- date anchoring ---------------- */
+function todayISO(){
+  const d = new Date();
+  return d.getFullYear() + '-' + pad2(d.getMonth()+1) + '-' + pad2(d.getDate());
+}
+function anchorDate(){
+  const v = anchor || todayISO();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return new Date(v + 'T00:00:00');
+  return new Date(todayISO() + 'T00:00:00');
+}
+function secToDate(t){
+  const d = new Date(anchorDate());
+  d.setSeconds(d.getSeconds() + Math.round(t));
+  return d;
+}
+function fmtDayLabel(dayOffset){
+  const d = secToDate(dayOffset * 86400);
+  return MONTHS[d.getMonth()] + ' ' + d.getDate();
+}
+function fmtDateTime(d){
+  return MONTHS[d.getMonth()] + ' ' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+function timeLabel(t){
+  const multiDay = full && (Math.floor(full.t0/86400) !== Math.floor(full.t1/86400));
+  if (!multiDay) return clock(t);
+  const d = secToDate(t);
+  return pad2(d.getMonth()+1) + '-' + pad2(d.getDate()) + ' ' +
+         pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
+
+/* ---------------- parser (unchanged core) ---------------- */
+const KEY = /(Got Online|Got Offline|Timer|Last Seen|Everything Works|Error|⚫)/i;
 
 function analyze(text){
   const lines = text.split(/\r?\n/);
@@ -288,18 +371,87 @@ function analyze(text){
   return { events, segments, t0, t1 };
 }
 
-/* ---------------- render (unchanged) ---------------- */
+/* ---------------- state ---------------- */
 let lastData = null;
+let lastPassword = null;
+let full  = { t0: 0, t1: 0 };
+let view  = { t0: 0, t1: 0 };
+let anchor = null;
+let anchorUserSet = false;
+let chartGeom = { W: 0, padL: 0, plotW: 1 };
+let rafPending = false;
+let resizeTimer = null;
+let panState = null;
+const pointers = new Map();
 
-function render(){
-  if (!lastData) return;
-  const { events, segments, t0, t1 } = lastData;
+function scheduleUpdate(){
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => { rafPending = false; updateChart(); });
+}
 
-  if (!events.length){
-    outEl.innerHTML = '<div class="card"><div class="empty">No events found in the decrypted log.</div></div>';
-    return;
-  }
+function setView(t0, t1){
+  const F0 = full.t0, F1 = full.t1;
+  const fullSpan = F1 - F0;
+  if (fullSpan <= 0) return;
+  const minSpan = Math.min(MIN_SPAN, fullSpan);
+  let span = t1 - t0;
+  span = Math.max(minSpan, Math.min(fullSpan, span));
+  let nt0 = t0, nt1 = t0 + span;
+  if (nt0 < F0){ nt0 = F0; nt1 = F0 + span; }
+  if (nt1 > F1){ nt1 = F1; nt0 = F1 - span; }
+  view.t0 = nt0; view.t1 = nt1;
+  scheduleUpdate();
+}
 
+function jumpToDay(d){
+  const F0 = full.t0, F1 = full.t1;
+  let a = Math.max(F0, d * 86400);
+  let b = Math.min(F1, (d + 1) * 86400);
+  if (b <= a){ a = F0; b = F1; }
+  view.t0 = a; view.t1 = b;
+  scheduleUpdate();
+}
+
+function zoomBy(factor){
+  const center = (view.t0 + view.t1) / 2;
+  const span = (view.t1 - view.t0) * factor;
+  setView(center - span/2, center + span/2);
+}
+
+/* ---------------- pixel ↔ time ---------------- */
+function pxToSvgScale(){
+  const host = document.getElementById('chartHost');
+  if (!host || !chartGeom.W) return 1;
+  const rect = host.getBoundingClientRect();
+  return rect.width ? rect.width / chartGeom.W : 1;
+}
+function clientXToT(clientX){
+  const host = document.getElementById('chartHost');
+  if (!host) return (view.t0 + view.t1) / 2;
+  const rect = host.getBoundingClientRect();
+  const scale = pxToSvgScale();
+  const svgX = (clientX - rect.left) / scale;
+  const p = (svgX - chartGeom.padL) / chartGeom.plotW;
+  return view.t0 + p * (view.t1 - view.t0);
+}
+
+/* ---------------- dashboard build ---------------- */
+function defaultAnchor(){
+  if (!lastData || !lastData.t1) return todayISO();
+  const lastDay = Math.floor(lastData.t1 / 86400);
+  const d = new Date(todayISO() + 'T00:00:00');
+  d.setDate(d.getDate() - lastDay);
+  return d.getFullYear() + '-' + pad2(d.getMonth()+1) + '-' + pad2(d.getDate());
+}
+
+function buildDashboard(data){
+  const { events, segments, t0, t1 } = data;
+  full = { t0, t1 };
+  view = { t0, t1 };
+  if (anchor == null || !anchorUserSet) anchor = defaultAnchor();
+
+  /* ---- stats ---- */
   const sum = st => segments.filter(s=>s.state===st).reduce((a,s)=>a+(s.to-s.from),0);
   const onlineT  = sum('online');
   const offlineT = sum('offline');
@@ -309,6 +461,7 @@ function render(){
   const known    = onlineT + offlineT;
   const uptime   = known ? (onlineT/known*100) : 0;
   const beats    = events.filter(e=>e.type==='ok').length;
+  const errors   = events.filter(e=>e.type==='error').length;
 
   const stats = [
     ['Span',        durText(t1-t0),     '#e6edf7'],
@@ -318,91 +471,19 @@ function render(){
     ['Longest',     durText(longest),   '#3b82f6'],
     ['Avg session', durText(avg),       '#3b82f6'],
     ['Uptime',      uptime.toFixed(1) + '%', '#a855f7'],
-    ['Heartbeats',  String(beats),      '#eab308']
+    ['Heartbeats',  String(beats),      '#eab308'],
+    ['Errors',      String(errors),     '#f97316']
   ].map(([k,v,c]) =>
     `<div class="stat"><div class="k">${k}</div><div class="v" style="color:${c}">${v}</div></div>`
   ).join('');
 
-  const W = Math.max(outEl.clientWidth - 2, 340);
-  const padL = 80, padR = 18;
-  const plotW = Math.max(W - padL - padR, 60);
-  const spanT = Math.max(t1 - t0, 1);
-  const X = t => padL + ((t - t0) / spanT) * plotW;
-
-  const L = {
-    state:  { y: 8,   h: 30, label: 'State' },
-    timers: { y: 56,  h: 18, label: 'Timers' },
-    seen:   { y: 82,  h: 18, label: 'Last seen' },
-    ok:     { y: 108, h: 18, label: 'Heartbeat' }
-  };
-  const H = 172;
-
-  let g = '';
-
-  const steps = [60,120,180,300,600,900,1200,1800,3600,7200,10800,21600,43200,86400];
-  const targetTicks = Math.max(2, Math.floor(plotW / 95));
-  const step = steps.find(s => spanT / s <= targetTicks) || 86400;
-  for (let t = Math.ceil(t0/step)*step; t <= t1; t += step){
-    const x = X(t).toFixed(1);
-    g += `<line x1="${x}" y1="8" x2="${x}" y2="132" stroke="#182741" stroke-width="1"/>`;
-    g += `<text x="${x}" y="156" fill="#5f7191" font-size="11" text-anchor="middle"
-            font-variant-numeric="tabular-nums">${clock(t).slice(0,5)}</text>`;
-  }
-
-  g += `<rect x="${padL}" y="${L.state.y}" width="${plotW}" height="${L.state.h}" rx="7" fill="#0a1324" stroke="#152238"/>`;
-  ['timers','seen','ok'].forEach(k=>{
-    const l = L[k];
-    g += `<rect x="${padL}" y="${l.y}" width="${plotW}" height="${l.h}" rx="9" fill="#0a1324" stroke="#152238"/>`;
-  });
-
-  Object.keys(L).forEach(k=>{
-    const l = L[k];
-    g += `<text x="${padL-12}" y="${l.y + l.h/2 + 4}" fill="#6d7f9c" font-size="11"
-            font-weight="600" text-anchor="end">${l.label}</text>`;
-  });
-
-  const SCOL = { online:'#22c55e', offline:'#ef4444', unknown:'#334155' };
-  for (const s of segments){
-    const x1 = X(s.from);
-    const w = Math.max(X(s.to) - x1, 1.5);
-    const tip = `${clock(s.from)} → ${clock(s.to)}  ·  ${s.state}  ·  ${durText(s.to-s.from)}`;
-    g += `<rect x="${x1.toFixed(1)}" y="${L.state.y}" width="${w.toFixed(1)}" height="${L.state.h}"
-            rx="4" fill="${SCOL[s.state]}" opacity="${s.state==='unknown'?0.55:0.92}"
-            data-tip="${esc(tip)}"/>`;
-  }
-
-  for (const e of events){
-    let lane = null;
-    if (e.type === 'onlineTimer' || e.type === 'offlineTimer') lane = L.timers;
-    else if (e.type === 'lastSeen') lane = L.seen;
-    else if (e.type === 'ok')       lane = L.ok;
-    else continue;
-
-    const x  = X(e.t).toFixed(1);
-    const cy = lane.y + lane.h/2;
-    const tip = `${clock(e.t)}  ·  ${e.text}`;
-    g += `<circle cx="${x}" cy="${cy}" r="4.5" fill="${TYPE[e.type].c}"
-            stroke="#0a1324" stroke-width="1.5" data-tip="${esc(tip)}"/>`;
-  }
-
-  const svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}"
-                    style="display:block;overflow:visible">${g}</svg>`;
-
-  const legend = `
-    <div class="legend">
-      <span><i style="background:#22c55e"></i>Online</span>
-      <span><i style="background:#ef4444"></i>Offline</span>
-      <span><i style="background:#a855f7"></i>Offline timer</span>
-      <span><i style="background:#3b82f6"></i>Online timer</span>
-      <span><i style="background:#eab308"></i>Last seen</span>
-      <span><i style="background:#64748b"></i>Heartbeat</span>
-    </div>`;
-
-  const rows = events.map(e => {
+  /* ---- event log (timers filtered out) ---- */
+  const logEvents = events.filter(e => e.type !== 'onlineTimer' && e.type !== 'offlineTimer');
+  const rows = logEvents.map(e => {
     const c = TYPE[e.type].c;
     const chip = (e.dur != null) ? `<span class="chip">+${durText(e.dur)}</span>` : '';
     return `<div class="ev" style="--c:${c}">
-              <span class="t">${clock(e.t)}</span>
+              <span class="t">${timeLabel(e.t)}</span>
               <span class="txt">${esc(e.text)}</span>
               ${chip}
             </div>`;
@@ -415,19 +496,160 @@ function render(){
     </div>
 
     <div class="card">
-      <h2>Timeline <span>${clock(t0)} → ${clock(t1)}</span></h2>
-      ${svg}
-      ${legend}
+      <h2>Timeline <span id="spanLabel"></span></h2>
+      <div class="chart-controls">
+        <button class="zoom-btn" data-act="out" title="Zoom out" aria-label="Zoom out">−</button>
+        <button class="zoom-btn" data-act="in"  title="Zoom in"  aria-label="Zoom in">+</button>
+        <button class="zoom-btn" data-act="reset" title="Reset zoom">Reset</button>
+        <span class="spacer"></span>
+        <label class="date-wrap">
+          <span>Anchor</span>
+          <input type="date" id="anchorInput" value="${anchor}">
+        </label>
+      </div>
+      <div class="day-chips" id="dayChips"></div>
+      <div class="chart-frame" id="chartFrame">
+        <div id="chartHost"></div>
+      </div>
+      <div class="legend">
+        <span><i style="background:#22c55e"></i>Online</span>
+        <span><i style="background:#ef4444"></i>Offline</span>
+        <span><i style="background:#f97316"></i>Error</span>
+        <span><i class="dot" style="background:#eab308"></i>Last seen</span>
+        <span><i class="dot" style="background:#64748b"></i>Heartbeat</span>
+      </div>
     </div>
 
     <div class="card">
-      <h2>Event log <span>${events.length} entries</span></h2>
+      <h2>Event log <span>${logEvents.length} entries</span></h2>
       <div class="events">${rows}</div>
     </div>`;
+
+  updateChart();
+}
+
+/* ---------------- chart render ---------------- */
+function updateChart(){
+  if (!lastData) return;
+  const host = document.getElementById('chartHost');
+  if (!host) return;
+
+  const { events, segments } = lastData;
+  const vt0 = view.t0, vt1 = view.t1;
+  const spanT = Math.max(vt1 - vt0, 1);
+
+  const W = Math.max(host.clientWidth || 0, 300);
+  const padL = 10, padR = 10;
+  const plotW = Math.max(W - padL - padR, 60);
+
+  /* vertical layout: marker strip on top, ribbon below, axis underneath */
+  const mY = 6, mH = 22;         // marker strip
+  const rY = mY + mH + 4;        // ribbon top
+  const rH = 46;                 // ribbon height
+  const axisY = rY + rH + 17;    // axis baseline
+  const H = axisY + 6;
+
+  chartGeom = { W, padL, plotW };
+
+  const X = t => padL + ((t - vt0) / spanT) * plotW;
+  let g = '';
+
+  /* backgrounds */
+  g += `<rect x="${padL}" y="${mY}" width="${plotW}" height="${mH}" rx="6" fill="#0a1324" stroke="#152238"/>`;
+  g += `<rect x="${padL}" y="${rY}" width="${plotW}" height="${rH}" rx="8" fill="#0a1324" stroke="#152238"/>`;
+
+  /* time grid + date-aware tick labels */
+  const steps = [1,2,5,10,15,30,60,120,300,600,900,1200,1800,3600,7200,10800,21600,43200,86400];
+  const targetTicks = Math.max(2, Math.floor(plotW / 92));
+  const step = steps.find(s => spanT / s <= targetTicks) || 86400;
+  let prevDayKey = null;
+  for (let t = Math.ceil(vt0 / step) * step; t <= vt1; t += step){
+    const x = X(t).toFixed(1);
+    g += `<line x1="${x}" y1="${mY + mH + 2}" x2="${x}" y2="${rY + rH}" stroke="#182741" stroke-width="1"/>`;
+    const d = secToDate(t);
+    const dayKey = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+    const time = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    const showDate = dayKey !== prevDayKey;
+    prevDayKey = dayKey;
+    const label = showDate ? `${MONTHS[d.getMonth()]} ${d.getDate()} ${time}` : time;
+    g += `<text x="${x}" y="${axisY}" fill="#5f7191" font-size="10.5" text-anchor="middle" font-variant-numeric="tabular-nums">${label}</text>`;
+  }
+
+  /* state ribbon */
+  const SCOL = { online:'#22c55e', offline:'#ef4444', unknown:'#334155' };
+  for (const s of segments){
+    const a = Math.max(s.from, vt0), b = Math.min(s.to, vt1);
+    if (b <= a) continue;
+    const x1 = X(a);
+    const w = Math.max(X(b) - x1, 1.5);
+    const tip = `${timeLabel(s.from)} → ${timeLabel(s.to)}  ·  ${s.state}  ·  ${durText(s.to - s.from)}`;
+    g += `<rect x="${x1.toFixed(1)}" y="${rY}" width="${w.toFixed(1)}" height="${rH}" rx="2"
+            fill="${SCOL[s.state]}" opacity="${s.state==='unknown'?0.55:0.95}"
+            data-tip="${esc(tip)}"/>`;
+  }
+
+  /* markers within the visible window */
+  const vis = events.filter(e => e.t >= vt0 && e.t <= vt1);
+  const stripCy = mY + mH / 2;
+
+  for (const e of vis){          // heartbeat
+    if (e.type !== 'ok') continue;
+    g += `<circle cx="${X(e.t).toFixed(1)}" cy="${stripCy.toFixed(1)}" r="2.2" fill="#64748b"
+            opacity="0.75" data-tip="${esc(timeLabel(e.t) + '  ·  ' + e.text)}"/>`;
+  }
+  for (const e of vis){          // last seen
+    if (e.type !== 'lastSeen') continue;
+    g += `<circle cx="${X(e.t).toFixed(1)}" cy="${stripCy.toFixed(1)}" r="4" fill="#eab308"
+            stroke="#0a1324" stroke-width="1.2" data-tip="${esc(timeLabel(e.t) + '  ·  ' + e.text)}"/>`;
+  }
+  for (const e of vis){          // error
+    if (e.type !== 'error') continue;
+    const px = X(e.t);
+    const ax = px.toFixed(1);
+    const ay = (stripCy - 5).toFixed(1);
+    const bx = (px + 5).toFixed(1);
+    const cx = (px - 5).toFixed(1);
+    const by = (stripCy + 4).toFixed(1);
+    g += `<line x1="${ax}" y1="${mY + mH}" x2="${ax}" y2="${rY + rH}"
+            stroke="#f97316" stroke-width="1" stroke-dasharray="3 3" opacity="0.45"/>`;
+    g += `<path d="M ${ax} ${ay} L ${bx} ${by} L ${cx} ${by} Z"
+            fill="#f97316" stroke="#0a1324" stroke-width="1"
+            data-tip="${esc(timeLabel(e.t) + '  ·  ' + e.text)}"/>`;
+  }
+
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"
+                        style="display:block;width:100%;height:auto;overflow:visible">${g}</svg>`;
+
+  /* header label */
+  const spanLabel = document.getElementById('spanLabel');
+  if (spanLabel){
+    spanLabel.textContent = fmtDateTime(secToDate(vt0)) + ' → ' + fmtDateTime(secToDate(vt1));
+  }
+
+  updateDayChips();
+}
+
+function updateDayChips(){
+  const host = document.getElementById('dayChips');
+  if (!host || !lastData) return;
+  const d0 = Math.floor(full.t0 / 86400);
+  const d1 = Math.floor(full.t1 / 86400);
+  if (d1 <= d0){ host.innerHTML = ''; host.style.display = 'none'; return; }
+  host.style.display = '';
+  let html = '';
+  for (let d = d0; d <= d1; d++){
+    const dayStart = d * 86400, dayEnd = (d + 1) * 86400;
+    const active = (view.t0 < dayEnd && view.t1 > dayStart) ? ' active' : '';
+    html += `<button type="button" class="day-chip${active}" data-day="${d}">${fmtDayLabel(d)}</button>`;
+  }
+  host.innerHTML = html;
 }
 
 /* ---------------- tooltip ---------------- */
+function hideTip(){ tipEl.style.display = 'none'; }
+
 document.addEventListener('mousemove', ev => {
+  if (panState && pointers.size > 0){ hideTip(); return; }
   const el = ev.target.closest ? ev.target.closest('[data-tip]') : null;
   if (el){
     tipEl.textContent = el.getAttribute('data-tip');
@@ -437,8 +659,93 @@ document.addEventListener('mousemove', ev => {
     tipEl.style.left = x + 'px';
     tipEl.style.top  = y + 'px';
   } else {
-    tipEl.style.display = 'none';
+    hideTip();
   }
+});
+
+/* ---------------- pointer pan / wheel zoom ---------------- */
+function onPointerDown(e){
+  const frame = e.target.closest && e.target.closest('#chartFrame');
+  if (!frame) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+  pointers.set(e.pointerId, { x: e.clientX });
+  try { outEl.setPointerCapture(e.pointerId); } catch(_){}
+
+  if (pointers.size === 1){
+    panState = { x: e.clientX, startView: { t0: view.t0, t1: view.t1 } };
+    frame.classList.add('dragging');
+    hideTip();
+  }
+}
+
+function onPointerMove(e){
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, { x: e.clientX });
+  if (pointers.size !== 1 || !panState) return;
+
+  const scale = pxToSvgScale();
+  const dxSvg = (e.clientX - panState.x) / scale;
+  const span = panState.startView.t1 - panState.startView.t0;
+  const dt = -(dxSvg / chartGeom.plotW) * span;
+  setView(panState.startView.t0 + dt, panState.startView.t1 + dt);
+}
+
+function onPointerUp(e){
+  if (!pointers.has(e.pointerId)) return;
+  pointers.delete(e.pointerId);
+  try { outEl.releasePointerCapture(e.pointerId); } catch(_){}
+  if (pointers.size === 0){
+    panState = null;
+    const frame = document.getElementById('chartFrame');
+    if (frame) frame.classList.remove('dragging');
+  }
+}
+
+outEl.addEventListener('pointerdown', onPointerDown);
+outEl.addEventListener('pointermove', onPointerMove);
+outEl.addEventListener('pointerup',   onPointerUp);
+outEl.addEventListener('pointercancel', onPointerUp);
+
+outEl.addEventListener('wheel', e => {
+  if (!e.target.closest || !e.target.closest('#chartFrame')) return;
+  e.preventDefault();
+  let dy = e.deltaY;
+  if (e.deltaMode === 1) dy *= 16;
+  else if (e.deltaMode === 2) dy *= 400;
+  dy = Math.max(-500, Math.min(500, dy));
+  const factor = Math.exp(dy * 0.0015);   // >1 = zoom out
+  const center = clientXToT(e.clientX);
+  const span = (view.t1 - view.t0) * factor;
+  setView(center - span/2, center + span/2);
+}, { passive: false });
+
+/* ---------------- clicks: zoom buttons & day chips ---------------- */
+outEl.addEventListener('click', e => {
+  const chip = e.target.closest ? e.target.closest('.day-chip') : null;
+  if (chip){ jumpToDay(+chip.dataset.day); return; }
+
+  const z = e.target.closest ? e.target.closest('.zoom-btn') : null;
+  if (z){
+    if (z.dataset.act === 'reset') setView(full.t0, full.t1);
+    else if (z.dataset.act === 'in')  zoomBy(1 / 1.6);
+    else if (z.dataset.act === 'out') zoomBy(1.6);
+  }
+});
+
+/* ---------------- anchor date change ---------------- */
+outEl.addEventListener('change', e => {
+  if (e.target && e.target.id === 'anchorInput'){
+    const v = e.target.value;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)){ anchor = v; anchorUserSet = true; }
+    updateChart();
+  }
+});
+
+/* ---------------- resize ---------------- */
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (lastData) updateChart(); }, 120);
 });
 
 /* ======================= CRYPTO ======================= */
@@ -483,17 +790,14 @@ function setStatus(msg, kind){
   statusEl.textContent = msg || '';
   statusEl.className = 'status' + (kind ? ' ' + kind : '');
 }
-
 function setBusy(b){
   goBtn.disabled = b;
   refreshBtn.disabled = b || !lastPassword;
 }
 
-let lastPassword = null;
-let busy = false;
-
 async function fetchCiphertext(){
-  const url = CONFIG.dataUrl + (CONFIG.bustCache ? (CONFIG.dataUrl.includes('?') ? '&' : '?') + 't=' + Date.now() : '');
+  const sep = CONFIG.dataUrl.includes('?') ? '&' : '?';
+  const url = CONFIG.dataUrl + (CONFIG.bustCache ? sep + 't=' + Date.now() : '');
   const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) throw new Error('HTTP ' + res.status + ' fetching ciphertext');
   const text = (await res.text()).trim();
@@ -504,12 +808,13 @@ async function fetchCiphertext(){
 function friendlyError(err){
   if (err && err.name === 'OperationError')
     return 'Wrong password or corrupted data.';
-  if (err instanceof TypeError || /Failed to fetch/i.test(err && err.message))
+  if (err instanceof TypeError || /Failed to fetch/i.test((err && err.message) || ''))
     return 'Network error — could not download the encrypted log (check the data URL / CORS).';
-  if (err && /too short|empty|HTTP/i.test(err.message))
-    return err.message;
+  if (err && /too short|empty|HTTP/i.test(err.message)) return err.message;
   return (err && err.message) ? err.message : String(err);
 }
+
+let busy = false;
 
 async function load(password, { fromCache } = {}){
   if (busy) return;
@@ -537,16 +842,14 @@ async function load(password, { fromCache } = {}){
 
     const plaintext = await decryptPayload(ciphertext, password);
     const data = analyze(plaintext);
-
     if (!data.events.length) throw new Error('No parsable events in the decrypted log.');
 
     lastData = data;
     lastPassword = password;
-    render();
-
     if (rememberEl.checked) sessionStorage.setItem('tl_pw', password);
     else sessionStorage.removeItem('tl_pw');
 
+    buildDashboard(data);
     setStatus(
       `✔ ${data.events.length} events · decrypted ${new Date().toLocaleTimeString()} · ${(ciphertext.length/1024).toFixed(1)} KB`,
       'ok'
@@ -564,22 +867,11 @@ async function load(password, { fromCache } = {}){
 
 /* ======================= WIRING ======================= */
 goBtn.addEventListener('click', () => load(pwEl.value));
-
-refreshBtn.addEventListener('click', () => {
-  if (lastPassword) load(lastPassword, { fromCache: true });
-});
-
+refreshBtn.addEventListener('click', () => { if (lastPassword) load(lastPassword, { fromCache: true }); });
 pwEl.addEventListener('keydown', e => {
   if (e.key === 'Enter'){ e.preventDefault(); load(pwEl.value); }
 });
 
-let rt;
-window.addEventListener('resize', () => {
-  clearTimeout(rt);
-  rt = setTimeout(render, 120);
-});
-
-/* optional: auto-fetch on load if "remember for this tab" was used */
 (function boot(){
   const saved = sessionStorage.getItem('tl_pw');
   if (saved){
