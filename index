@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session Timeline Visualizer</title>
+<style>
+  :root{
+    --border:#1a2740; --text:#e6edf7; --muted:#7d8faa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; color:var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    background: radial-gradient(1200px 700px at 15% -10%, #16233c 0%, #0b1020 55%) fixed, #0b1020;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap{display:grid; grid-template-columns: minmax(320px, 400px) 1fr; gap:16px; height:100vh; padding:16px;}
+  @media (max-width: 920px){
+    .wrap{grid-template-columns:1fr; height:auto; min-height:100vh}
+    body{overflow:auto}
+    .panel.scroll{overflow:visible}
+  }
+  .panel{
+    background: linear-gradient(180deg, rgba(20,31,52,.92), rgba(11,18,32,.94));
+    border:1px solid var(--border); border-radius:16px; padding:16px;
+    display:flex; flex-direction:column; min-height:0;
+    box-shadow: 0 24px 60px -40px #000, inset 0 1px 0 rgba(255,255,255,.03);
+  }
+  .panel.scroll{overflow:auto}
+
+  .brand{display:flex; gap:12px; align-items:center; margin-bottom:14px}
+  .logo{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;
+        background:linear-gradient(180deg,#3b82f6,#1d4ed8);color:#fff;font-size:17px;
+        box-shadow:0 8px 20px -8px #2563eb}
+  .brand h1{margin:0;font-size:15px}
+  .brand p{margin:2px 0 0;font-size:12px;color:var(--muted)}
+
+  .lbl{font-size:10px; letter-spacing:.1em; text-transform:uppercase;
+       color:#6d80a0; font-weight:700; margin-bottom:6px; display:block}
+  input[type=password]{
+    width:100%; background:#0a1120; border:1px solid var(--border); border-radius:12px;
+    color:#cfe0f5; padding:11px 12px; font-family:var(--mono); font-size:13px;
+    outline:none; transition:border-color .15s, box-shadow .15s; margin-bottom:10px;
+  }
+  input[type=password]:focus{border-color:#3b82f6; box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+  input[type=password]::placeholder{color:#43536d}
+
+  .remember{display:flex; align-items:center; gap:8px; font-size:12px;
+            color:#8b9bb4; margin:0 0 4px; user-select:none; cursor:pointer}
+  .remember input{accent-color:#3b82f6; cursor:pointer}
+
+  .btns{display:flex; gap:8px; margin-top:12px; flex-wrap:wrap}
+  button{
+    cursor:pointer; border-radius:10px; border:1px solid #253553;
+    background:#152136; color:#cfe0f5; padding:9px 14px;
+    font-size:13px; font-weight:600; font-family:inherit; transition:.15s;
+  }
+  button:hover:not(:disabled){background:#1b2b47; border-color:#31507f}
+  button:disabled{opacity:.5; cursor:not-allowed}
+  button.primary{background:linear-gradient(180deg,#3b82f6,#2563eb); border-color:#2563eb; color:#fff}
+  button.primary:hover:not(:disabled){filter:brightness(1.08)}
+
+  .status{font-size:12px; line-height:1.6; margin-top:14px; min-height:18px;
+          font-family:var(--mono); word-break:break-word}
+  .status.busy{color:#7d8faa}
+  .status.ok{color:#22c55e}
+  .status.err{color:#ef4444}
+
+  .hint{margin:16px 0 0; font-size:11.5px; color:#5f7191; line-height:1.6}
+  .hint code{font-family:var(--mono); color:#8fa8c9; background:#0a1120; padding:1px 5px; border-radius:5px}
+
+  .card{
+    background:linear-gradient(180deg,#0d1626,#0b1322);
+    border:1px solid var(--border); border-radius:14px;
+    padding:14px; margin-bottom:14px;
+  }
+  .card h2{
+    margin:0 0 12px; font-size:11px; letter-spacing:.12em; text-transform:uppercase;
+    color:var(--muted); font-weight:700; display:flex; justify-content:space-between; align-items:center;
+  }
+  .card h2 span{font-weight:600; letter-spacing:0; text-transform:none; color:#4f6285; font-size:11.5px}
+
+  .stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(118px,1fr)); gap:10px}
+  .stat{background:#0f1a2e; border:1px solid #172440; border-radius:12px; padding:10px 12px}
+  .stat .k{font-size:9.5px; letter-spacing:.09em; text-transform:uppercase; color:#6d80a0; font-weight:700; margin-bottom:5px}
+  .stat .v{font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.01em}
+
+  .legend{display:flex; flex-wrap:wrap; gap:14px; margin-top:10px; font-size:11.5px; color:#8b9bb4}
+  .legend i{display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:6px; vertical-align:middle}
+
+  .events{display:flex; flex-direction:column; gap:2px; max-height:440px; overflow:auto; padding-right:4px}
+  .events::-webkit-scrollbar{width:8px}
+  .events::-webkit-scrollbar-thumb{background:#1e2b45; border-radius:8px}
+  .ev{
+    display:flex; align-items:center; gap:10px; padding:6px 10px; border-radius:8px;
+    border-left:3px solid var(--c); background:rgba(15,26,46,.45); font-size:13px;
+  }
+  .ev:hover{background:#152239}
+  .ev .t{font-family:var(--mono); font-size:11.5px; color:#8b9bb4; flex:0 0 auto; font-variant-numeric:tabular-nums}
+  .ev .txt{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .ev .chip{background:#1b2b47; color:#9fb6d6; font-size:11px; padding:2px 8px; border-radius:999px;
+            font-variant-numeric:tabular-nums; flex:0 0 auto; font-weight:600}
+
+  .empty{color:#5f7191; font-size:13px; line-height:1.7}
+  .empty code{font-family:var(--mono); color:#8fa8c9}
+
+  .tip{
+    position:fixed; display:none; z-index:99; pointer-events:none;
+    background:#0a1120; border:1px solid #2b3f61; color:#dbe7f7;
+    padding:6px 10px; border-radius:8px; font-size:12px; max-width:340px;
+    box-shadow:0 12px 30px -12px #000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <aside class="panel">
+    <div class="brand">
+      <div class="logo">◧</div>
+      <div>
+        <h1>Session Timeline</h1>
+        <p>Encrypted Telegram status log</p>
+      </div>
+    </div>
+
+    <label class="lbl" for="pw">Log password</label>
+    <input id="pw" type="password" placeholder="Enter log passphrase…"
+           autocomplete="current-password" spellcheck="false">
+
+    <label class="remember">
+      <input type="checkbox" id="remember"> Remember for this tab
+    </label>
+
+    <div class="btns">
+      <button id="go" class="primary">Fetch &amp; Decrypt</button>
+      <button id="refresh" disabled>Refresh</button>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <p class="hint">
+      The ciphertext is downloaded from a public GitHub repo and decrypted
+      locally with <code>AES-GCM</code>. Your password never leaves this page
+      and is never stored on any server.
+    </p>
+  </aside>
+
+  <main class="panel scroll">
+    <div id="out">
+      <div class="card">
+        <h2>Waiting for data</h2>
+        <div class="empty">
+          Enter the log password and press <code>Fetch &amp; Decrypt</code>.
+          Everything is decrypted in your browser — no token, no backend,
+          no password transmission.
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="tip" class="tip"></div>
+
+<script>
+(function(){
+'use strict';
+
+/* ======================= CONFIG — EDIT THIS ======================= */
+const CONFIG = {
+  // Raw URL of latest.enc in your PUBLIC data repository.
+  dataUrl: 'https://raw.githubusercontent.com/AfarineshCarwash/Telegram/main/latest.enc',
+  // Must match KDF_ITERATIONS in online_pc.py
+  iterations: 200000,
+  // Append ?t=<ts> to defeat the 5-minute raw.githubusercontent CDN cache
+  bustCache: true
+};
+/* ================================================================== */
+
+/* ---------------- helpers ---------------- */
+const $ = s => document.querySelector(s);
+const outEl    = $('#out');
+const tipEl    = $('#tip');
+const pwEl     = $('#pw');
+const statusEl = $('#status');
+const rememberEl = $('#remember');
+const goBtn    = $('#go');
+const refreshBtn = $('#refresh');
+
+const TYPE = {
+  online:       { c:'#22c55e' },
+  offline:      { c:'#ef4444' },
+  offlineTimer: { c:'#a855f7' },
+  onlineTimer:  { c:'#3b82f6' },
+  lastSeen:     { c:'#eab308' },
+  ok:           { c:'#64748b' }
+};
+
+const esc   = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const pad2  = n => String(n).padStart(2,'0');
+const toSec = (h,m,s) => h*3600 + m*60 + (s||0);
+
+function clock(sec){
+  let v = Math.round(sec) % 86400;
+  if (v < 0) v += 86400;
+  return pad2(Math.floor(v/3600)) + ':' + pad2(Math.floor((v%3600)/60)) + ':' + pad2(v%60);
+}
+function durText(sec){
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec/3600), m = Math.floor((sec%3600)/60), s = sec%60;
+  if (h) return h + 'h ' + pad2(m) + 'm';
+  if (m) return m + 'm ' + pad2(s) + 's';
+  return s + 's';
+}
+function classify(txt){
+  if (/Got Online/i.test(txt))    return 'online';
+  if (/Got Offline/i.test(txt))   return 'offline';
+  if (/Offline Timer/i.test(txt)) return 'offlineTimer';
+  if (/Online Timer/i.test(txt))  return 'onlineTimer';
+  if (/Last Seen/i.test(txt))     return 'lastSeen';
+  return 'ok';
+}
+
+/* ---------------- parser (unchanged) ---------------- */
+const KEY = /(Got Online|Got Offline|Timer|Last Seen|Everything Works)/i;
+
+function analyze(text){
+  const lines = text.split(/\r?\n/);
+  const events = [];
+  let pending = null, lastT = null;
+
+  for (const raw of lines){
+    const line = raw.trim();
+    if (!line) continue;
+    let m;
+
+    if ((m = line.match(/^\((\d{1,2}):(\d{2}):(\d{2})\)\s*(.+)$/))){
+      const t = toSec(+m[1], +m[2], +m[3]);
+      events.push({ t, text: m[4].trim() });
+      lastT = t;
+      continue;
+    }
+
+    if ((m = line.match(/\[[^\]]*?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?\s*\]/i))){
+      let h = +m[1], mi = +m[2], s = m[3] ? +m[3] : 0;
+      const ap = (m[4] || '').toUpperCase();
+      if (ap === 'PM' && h < 12) h += 12;
+      if (ap === 'AM' && h === 12) h = 0;
+      pending = toSec(h, mi, s);
+      continue;
+    }
+
+    if (KEY.test(line)){
+      const t = (pending != null) ? pending : lastT;
+      if (t != null){ events.push({ t, text: line }); lastT = t; }
+    }
+  }
+
+  let offset = 0, prevT = null;
+  for (const e of events){
+    let t = e.t + offset;
+    if (prevT !== null && t < prevT - 43200){ offset += 86400; t += 86400; }
+    e.t = t; prevT = t;
+  }
+  for (const e of events) e.type = classify(e.text);
+
+  if (!events.length) return { events:[], segments:[], t0:0, t1:0 };
+
+  const t0 = events[0].t, t1 = events[events.length-1].t;
+  const segments = [];
+  let state = 'unknown', start = t0, openOnline = null;
+
+  for (const e of events){
+    if (e.type === 'online'){
+      if (e.t > start) segments.push({ from:start, to:e.t, state });
+      state = 'online'; start = e.t; openOnline = e;
+    } else if (e.type === 'offline'){
+      if (e.t > start) segments.push({ from:start, to:e.t, state });
+      state = 'offline'; start = e.t;
+      if (openOnline){ openOnline.dur = e.t - openOnline.t; openOnline = null; }
+    }
+  }
+  if (t1 > start) segments.push({ from:start, to:t1, state });
+
+  return { events, segments, t0, t1 };
+}
+
+/* ---------------- render (unchanged) ---------------- */
+let lastData = null;
+
+function render(){
+  if (!lastData) return;
+  const { events, segments, t0, t1 } = lastData;
+
+  if (!events.length){
+    outEl.innerHTML = '<div class="card"><div class="empty">No events found in the decrypted log.</div></div>';
+    return;
+  }
+
+  const sum = st => segments.filter(s=>s.state===st).reduce((a,s)=>a+(s.to-s.from),0);
+  const onlineT  = sum('online');
+  const offlineT = sum('offline');
+  const sessions = segments.filter(s=>s.state==='online');
+  const longest  = sessions.reduce((a,s)=>Math.max(a, s.to-s.from), 0);
+  const avg      = sessions.length ? onlineT/sessions.length : 0;
+  const known    = onlineT + offlineT;
+  const uptime   = known ? (onlineT/known*100) : 0;
+  const beats    = events.filter(e=>e.type==='ok').length;
+
+  const stats = [
+    ['Span',        durText(t1-t0),     '#e6edf7'],
+    ['Online',      durText(onlineT),   '#22c55e'],
+    ['Offline',     durText(offlineT),  '#ef4444'],
+    ['Sessions',    String(sessions.length), '#e6edf7'],
+    ['Longest',     durText(longest),   '#3b82f6'],
+    ['Avg session', durText(avg),       '#3b82f6'],
+    ['Uptime',      uptime.toFixed(1) + '%', '#a855f7'],
+    ['Heartbeats',  String(beats),      '#eab308']
+  ].map(([k,v,c]) =>
+    `<div class="stat"><div class="k">${k}</div><div class="v" style="color:${c}">${v}</div></div>`
+  ).join('');
+
+  const W = Math.max(outEl.clientWidth - 2, 340);
+  const padL = 80, padR = 18;
+  const plotW = Math.max(W - padL - padR, 60);
+  const spanT = Math.max(t1 - t0, 1);
+  const X = t => padL + ((t - t0) / spanT) * plotW;
+
+  const L = {
+    state:  { y: 8,   h: 30, label: 'State' },
+    timers: { y: 56,  h: 18, label: 'Timers' },
+    seen:   { y: 82,  h: 18, label: 'Last seen' },
+    ok:     { y: 108, h: 18, label: 'Heartbeat' }
+  };
+  const H = 172;
+
+  let g = '';
+
+  const steps = [60,120,180,300,600,900,1200,1800,3600,7200,10800,21600,43200,86400];
+  const targetTicks = Math.max(2, Math.floor(plotW / 95));
+  const step = steps.find(s => spanT / s <= targetTicks) || 86400;
+  for (let t = Math.ceil(t0/step)*step; t <= t1; t += step){
+    const x = X(t).toFixed(1);
+    g += `<line x1="${x}" y1="8" x2="${x}" y2="132" stroke="#182741" stroke-width="1"/>`;
+    g += `<text x="${x}" y="156" fill="#5f7191" font-size="11" text-anchor="middle"
+            font-variant-numeric="tabular-nums">${clock(t).slice(0,5)}</text>`;
+  }
+
+  g += `<rect x="${padL}" y="${L.state.y}" width="${plotW}" height="${L.state.h}" rx="7" fill="#0a1324" stroke="#152238"/>`;
+  ['timers','seen','ok'].forEach(k=>{
+    const l = L[k];
+    g += `<rect x="${padL}" y="${l.y}" width="${plotW}" height="${l.h}" rx="9" fill="#0a1324" stroke="#152238"/>`;
+  });
+
+  Object.keys(L).forEach(k=>{
+    const l = L[k];
+    g += `<text x="${padL-12}" y="${l.y + l.h/2 + 4}" fill="#6d7f9c" font-size="11"
+            font-weight="600" text-anchor="end">${l.label}</text>`;
+  });
+
+  const SCOL = { online:'#22c55e', offline:'#ef4444', unknown:'#334155' };
+  for (const s of segments){
+    const x1 = X(s.from);
+    const w = Math.max(X(s.to) - x1, 1.5);
+    const tip = `${clock(s.from)} → ${clock(s.to)}  ·  ${s.state}  ·  ${durText(s.to-s.from)}`;
+    g += `<rect x="${x1.toFixed(1)}" y="${L.state.y}" width="${w.toFixed(1)}" height="${L.state.h}"
+            rx="4" fill="${SCOL[s.state]}" opacity="${s.state==='unknown'?0.55:0.92}"
+            data-tip="${esc(tip)}"/>`;
+  }
+
+  for (const e of events){
+    let lane = null;
+    if (e.type === 'onlineTimer' || e.type === 'offlineTimer') lane = L.timers;
+    else if (e.type === 'lastSeen') lane = L.seen;
+    else if (e.type === 'ok')       lane = L.ok;
+    else continue;
+
+    const x  = X(e.t).toFixed(1);
+    const cy = lane.y + lane.h/2;
+    const tip = `${clock(e.t)}  ·  ${e.text}`;
+    g += `<circle cx="${x}" cy="${cy}" r="4.5" fill="${TYPE[e.type].c}"
+            stroke="#0a1324" stroke-width="1.5" data-tip="${esc(tip)}"/>`;
+  }
+
+  const svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}"
+                    style="display:block;overflow:visible">${g}</svg>`;
+
+  const legend = `
+    <div class="legend">
+      <span><i style="background:#22c55e"></i>Online</span>
+      <span><i style="background:#ef4444"></i>Offline</span>
+      <span><i style="background:#a855f7"></i>Offline timer</span>
+      <span><i style="background:#3b82f6"></i>Online timer</span>
+      <span><i style="background:#eab308"></i>Last seen</span>
+      <span><i style="background:#64748b"></i>Heartbeat</span>
+    </div>`;
+
+  const rows = events.map(e => {
+    const c = TYPE[e.type].c;
+    const chip = (e.dur != null) ? `<span class="chip">+${durText(e.dur)}</span>` : '';
+    return `<div class="ev" style="--c:${c}">
+              <span class="t">${clock(e.t)}</span>
+              <span class="txt">${esc(e.text)}</span>
+              ${chip}
+            </div>`;
+  }).join('');
+
+  outEl.innerHTML = `
+    <div class="card">
+      <h2>Overview <span>${events.length} events</span></h2>
+      <div class="stats">${stats}</div>
+    </div>
+
+    <div class="card">
+      <h2>Timeline <span>${clock(t0)} → ${clock(t1)}</span></h2>
+      ${svg}
+      ${legend}
+    </div>
+
+    <div class="card">
+      <h2>Event log <span>${events.length} entries</span></h2>
+      <div class="events">${rows}</div>
+    </div>`;
+}
+
+/* ---------------- tooltip ---------------- */
+document.addEventListener('mousemove', ev => {
+  const el = ev.target.closest ? ev.target.closest('[data-tip]') : null;
+  if (el){
+    tipEl.textContent = el.getAttribute('data-tip');
+    tipEl.style.display = 'block';
+    const x = Math.min(ev.clientX + 14, window.innerWidth - tipEl.offsetWidth - 12);
+    const y = Math.min(ev.clientY + 18, window.innerHeight - tipEl.offsetHeight - 12);
+    tipEl.style.left = x + 'px';
+    tipEl.style.top  = y + 'px';
+  } else {
+    tipEl.style.display = 'none';
+  }
+});
+
+/* ======================= CRYPTO ======================= */
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function b64ToBytes(b64){
+  const clean = String(b64).replace(/[^A-Za-z0-9+/=]/g, '');
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function deriveKey(password, salt, iterations){
+  const baseKey = await crypto.subtle.importKey(
+    'raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+}
+
+/** base64( salt[16] || iv[12] || ciphertext ) -> plaintext */
+async function decryptPayload(b64, password){
+  const raw = b64ToBytes(b64);
+  if (raw.length <= 16 + 12 + 16) throw new Error('Payload too short');
+  const salt = raw.subarray(0, 16);
+  const iv   = raw.subarray(16, 28);
+  const ct   = raw.subarray(28);
+  const key  = await deriveKey(password, salt, CONFIG.iterations);
+  const pt   = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+  return dec.decode(pt);
+}
+
+/* ======================= FETCH + LOAD ======================= */
+function setStatus(msg, kind){
+  statusEl.textContent = msg || '';
+  statusEl.className = 'status' + (kind ? ' ' + kind : '');
+}
+
+function setBusy(b){
+  goBtn.disabled = b;
+  refreshBtn.disabled = b || !lastPassword;
+}
+
+let lastPassword = null;
+let busy = false;
+
+async function fetchCiphertext(){
+  const url = CONFIG.dataUrl + (CONFIG.bustCache ? (CONFIG.dataUrl.includes('?') ? '&' : '?') + 't=' + Date.now() : '');
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' fetching ciphertext');
+  const text = (await res.text()).trim();
+  if (!text) throw new Error('Encrypted file is empty');
+  return text;
+}
+
+function friendlyError(err){
+  if (err && err.name === 'OperationError')
+    return 'Wrong password or corrupted data.';
+  if (err instanceof TypeError || /Failed to fetch/i.test(err && err.message))
+    return 'Network error — could not download the encrypted log (check the data URL / CORS).';
+  if (err && /too short|empty|HTTP/i.test(err.message))
+    return err.message;
+  return (err && err.message) ? err.message : String(err);
+}
+
+async function load(password, { fromCache } = {}){
+  if (busy) return;
+
+  if (!window.crypto || !window.crypto.subtle){
+    setStatus('Web Crypto unavailable. Serve this page over HTTPS.', 'err');
+    return;
+  }
+  if (CONFIG.dataUrl.includes('YOUR_GITHUB_USERNAME')){
+    setStatus('Configure CONFIG.dataUrl at the top of the <script> first.', 'err');
+    return;
+  }
+  if (!password){
+    setStatus('Password required.', 'err');
+    return;
+  }
+
+  busy = true;
+  setBusy(true);
+  setStatus(fromCache ? 'Refreshing…' : 'Fetching encrypted log…', 'busy');
+
+  try {
+    const ciphertext = await fetchCiphertext();
+    setStatus('Decrypting locally…', 'busy');
+
+    const plaintext = await decryptPayload(ciphertext, password);
+    const data = analyze(plaintext);
+
+    if (!data.events.length) throw new Error('No parsable events in the decrypted log.');
+
+    lastData = data;
+    lastPassword = password;
+    render();
+
+    if (rememberEl.checked) sessionStorage.setItem('tl_pw', password);
+    else sessionStorage.removeItem('tl_pw');
+
+    setStatus(
+      `✔ ${data.events.length} events · decrypted ${new Date().toLocaleTimeString()} · ${(ciphertext.length/1024).toFixed(1)} KB`,
+      'ok'
+    );
+  } catch (err) {
+    lastData = null;
+    outEl.innerHTML = `<div class="card"><h2>Decryption failed</h2>
+      <div class="empty">${esc(friendlyError(err))}</div></div>`;
+    setStatus('✖ ' + friendlyError(err), 'err');
+  } finally {
+    busy = false;
+    setBusy(false);
+  }
+}
+
+/* ======================= WIRING ======================= */
+goBtn.addEventListener('click', () => load(pwEl.value));
+
+refreshBtn.addEventListener('click', () => {
+  if (lastPassword) load(lastPassword, { fromCache: true });
+});
+
+pwEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter'){ e.preventDefault(); load(pwEl.value); }
+});
+
+let rt;
+window.addEventListener('resize', () => {
+  clearTimeout(rt);
+  rt = setTimeout(render, 120);
+});
+
+/* optional: auto-fetch on load if "remember for this tab" was used */
+(function boot(){
+  const saved = sessionStorage.getItem('tl_pw');
+  if (saved){
+    pwEl.value = saved;
+    rememberEl.checked = true;
+    load(saved);
+  } else {
+    pwEl.focus();
+  }
+})();
+
+})();
+</script>
+</body>
+</html>
